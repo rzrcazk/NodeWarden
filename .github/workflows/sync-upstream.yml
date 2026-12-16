@@ -1,0 +1,40 @@
+name: Sync Upstream
+
+on:
+  schedule:
+    - cron: '25 4 * * *'
+      timezone: Asia/Shanghai
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Check upstream or sync eligible changes to main
+        type: choice
+        options:
+          - check
+          - sync
+        default: check
+
+concurrency:
+  group: nodewarden-sync-upstream
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  checks: read
+
+jobs:
+  sync:
+    if: github.repository == 'rzrcazk/NodeWarden' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0
+        with:
+          persist-credentials: false
+      - name: Review upstream changes and verify Cloudflare Builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NODEWARDEN_DEPLOY_KEY: ${{ secrets.NODEWARDEN_DEPLOY_KEY }}
+          NODEWARDEN_SYNC_ENABLED: ${{ vars.NODEWARDEN_SYNC_ENABLED }}
+          NODEWARDEN_RUN_MODE: ${{ inputs.mode || 'scheduled' }}
+        run: python3 .github/nodewarden-sync/sync.py
