@@ -113,7 +113,18 @@ export default {
   },
 
   async scheduled(controller: ScheduledController, env: Env, ctx: ExecutionContext): Promise<void> {
-    void controller;
+    // Hourly UTC tick. Reproduce this Worker's independent 4–8 hour schedule across isolates.
+    {
+      const tick = Math.floor(controller.scheduledTime / 3600000);
+      let due = 499352, state = 1012877230;
+      do {
+        state ^= state << 13;
+        state ^= state >>> 17;
+        state ^= state << 5;
+        due += 4 + ((state >>> 0) % 5);
+      } while (due < tick);
+      if (tick !== due || controller.cron !== "0 * * * *") return;
+    }
     await ensureDatabaseInitialized(env);
     if (dbInitError) {
       console.error('Skipping scheduled backup because DB init failed:', dbInitError);
