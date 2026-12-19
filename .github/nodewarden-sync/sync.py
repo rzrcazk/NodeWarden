@@ -1,11 +1,13 @@
 """Sync NodeWarden from its upstream branch and observe Cloudflare Workers Builds."""
 
+import hashlib
 import os
 import shlex
 import subprocess
 import sys
 import tempfile
 import time
+import tomllib
 from pathlib import Path
 from urllib.parse import urlencode
 
@@ -31,6 +33,25 @@ def fetch_refs(directory):
     current = git(directory, "rev-parse", "refs/heads/current")
     source = git(directory, "rev-parse", "refs/heads/source")
     return current, source
+
+
+def check_schedule(directory, tree):
+    # Inspect the candidate tree as data. Never execute upstream code with the deploy key.
+    for path in ("wrangler.toml", "wrangler.kv.toml"):
+        cfg = tomllib.loads(git(directory, "show", f"{tree}:{path}"))
+        if (cfg.get("name") != WORKER or cfg.get("main") != "src/index.ts" or
+                cfg.get("triggers", {}).get("crons") != ["0 * * * *"]):
+            raise RuntimeError(f"Review {path}: expected the hourly NodeWarden scheduler.")
+    source = git(directory, "show", f"{tree}:src/index.ts")
+    # Pin only the scheduled handler signature and gate, not the backup implementation.
+    marker = "  async scheduled("
+    start = source.find(marker)
+    closing = "\n    }"
+    end = source.find(closing, start)
+    if (source.count(marker) != 1 or end < 0 or
+            hashlib.sha256(source[start:end + len(closing)].encode()).hexdigest() !=
+            "36043a7c76335b1a4780a16656a4098ade869907218380e60e165b630a1c8780"):
+        raise RuntimeError("Review the 4–8 hour schedule before syncing NodeWarden.")
 
 
 def review_reasons(directory, current, source):
@@ -115,11 +136,14 @@ def run():
             git(directory, "push", "--dry-run", SSH_FORK, f"{current}:{FORK_REF}", env=ssh)
             report("The NodeWarden deploy key passed the Git push dry run.")
         report(f"NodeWarden fork `{current[:8]}`, upstream `{source[:8]}`.")
+        check_schedule(directory, current)
         if ancestor(directory, source, current):
             report("The production branch already contains the upstream commit.")
             verify_build(current, token, wait=False)
             return
         tree = merge_tree(directory, current, source)
+        if tree:
+            check_schedule(directory, tree)
         reasons = review_reasons(directory, current, tree) if tree else ["The merge has conflicts."]
         if reasons:
             report(f"[NodeWarden changes need review](https://github.com/{FORK}/compare/{current}...{source}).")
