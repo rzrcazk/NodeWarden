@@ -93,7 +93,7 @@ def update_branch(directory, current, source, tree, ssh):
     return revision
 
 
-def verify_build(revision, token, *, wait):
+def verify_build(revision, token, *, wait, skip_requested=False):
     query = urlencode({"check_name": f"Workers Builds: {WORKER}", "filter": "latest"})
     path = f"/repos/{FORK}/commits/{revision}/check-runs?{query}"
     deadline = time.monotonic() + 15 * 60
@@ -104,6 +104,9 @@ def verify_build(revision, token, *, wait):
             build = builds[0]
             url = build["details_url"]
             if build["status"] == "completed":
+                if not wait and skip_requested and build["conclusion"] == "skipped":
+                    report("Build intentionally skipped for this commit. No deployment verified.")
+                    return
                 if build["conclusion"] != "success":
                     raise RuntimeError(f"Cloudflare Workers Builds reported {build['conclusion']}: {url}")
                 report(f"[Cloudflare Workers Builds verified `{revision[:8]}`]({url})")
@@ -139,7 +142,8 @@ def run():
         check_schedule(directory, current)
         if ancestor(directory, source, current):
             report("The production branch already contains the upstream commit.")
-            verify_build(current, token, wait=False)
+            subject = git(directory, "log", "-1", "--format=%s", current)
+            verify_build(current, token, wait=False, skip_requested=subject.startswith("[skip ci]"))
             return
         tree = merge_tree(directory, current, source)
         if tree:
