@@ -153,7 +153,8 @@ def run():
             report(f"[NodeWarden changes need review](https://github.com/{FORK}/compare/{current}...{source}).")
             for reason in reasons:
                 report(f"- {reason}")
-            return
+            print("::error title=上游同步已暂停::合并冲突或敏感变更，请查看运行摘要中的差异和原因。")
+            raise RuntimeError("Upstream changes require manual review. Production was not updated.")
         if not execute:
             report("The change meets the sync rules. Check mode does not push.")
             return
